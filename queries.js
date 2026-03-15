@@ -785,3 +785,573 @@ db.transactions.aggregate([{
 // Le nombre de fraudes
 // Le montant total des fraudes
 // Le montant moyen par transaction frauduleuse
+db.transactions.aggregate([{
+  $group: {
+    _id: { $week: "$Transaction_Date" },
+    nb_transac: { $sum: 1 },
+    nb_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: 1, else: 0 } } },
+    montant_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: "$Transaction_Amount (in Million)", else: 0 } } }
+  }
+}, {
+  $project: {
+    _id: 1,
+    nb_transac: 1,
+    nb_fraude: 1,
+    montant_fraude: 1,
+    montant_moyen: {
+      $cond: {
+        if: { $eq: ["$nb_fraude", 0] },
+        then: "Aucune Fraude",
+        else: { $divide: ["$montant_fraude", "$nb_fraude"] }
+      }
+    }
+  }
+}])
+
+// Q 5.2.2 Analysez le comportement des clients selon leur historique de fraude :
+// Groupe 1 : Previous_Fraud_Count = 0 (clients propres)
+//  Groupe 2 : Previous_Fraud_Count = 1-2 (risque modéré)
+//  Groupe 3 : Previous_Fraud_Count > 2 (haut risque)
+db.transactions.aggregate([{
+  $group: {
+    _id: {
+      $switch: {
+        branches: [
+          { case: { $eq: ["$Previous_Fraud_Count", 0] }, then: "Groupe Propre" },
+          { case: { $in: ["$Previous_Fraud_Count", [1, 2]] }, then: "Groupe Modéré" },
+          { case: { $gte: ["$Previous_Fraud_Count", 2] }, then: "Groupe Risqué" }
+        ],
+        default: "Groupe Propre"
+      }
+    },
+    nb_transac: { $sum: 1 },
+    nb_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: 1, else: 0 } } },
+    montant_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: "$Transaction_Amount (in Million)", else: 0 } } }
+  }
+}, {
+  $project: {
+    _id: 1,
+    nb_transac: 1,
+    nb_fraude: 1,
+    montant_fraude: 1,
+    montant_moyen: {
+      $cond: {
+        if: { $eq: ["$nb_fraude", 0] },
+        then: "Aucune Fraude",
+        else: { $divide: ["$montant_fraude", "$nb_fraude"] }
+      }
+    },
+    taux_fraude: {
+      $cond: {
+        if: { $eq: ["$nb_transac", 0] },
+        then: "Aucune Trasaction",
+        else: { $multiply: [{ $divide: ["$nb_fraude", "$nb_transac"] }, 100] }
+      }
+    }
+  }
+}])
+
+
+// Q5.2.3 Créez un pipeline qui identifie les "heures de pointe de fraude". Pour chaque heure de la
+// journée (0-23h), calculez le ratio (fraudes/transactions totales). Identifiez les 5 heures les plus risquées.
+db.transactions.aggregate([{
+  $group: {
+    _id: { $substr: ["$Transaction_Time", 0, 2] },
+    nb_transac: { $sum: 1 },
+    nb_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: 1, else: 0 } } },
+  }
+}, {
+  $project: {
+    _id: 1,
+    nb_transac: 1,
+    nb_fraude: 1,
+    ratio: {
+      $cond: {
+        if: { $eq: ["$nb_transac", 0] },
+        then: "Aucune Fraude",
+        else: { $multiply: [{ $divide: ["$nb_fraude", "$nb_transac"] }, 100] }
+      }
+    }
+  }
+}, {
+  $sort: { ratio: -1 }
+}, {
+  $limit: 5
+}])
+
+// Q5.3.1 Créez une collection merchants contenant des informations fictives sur au moins 10
+// marchands (Merchant_ID, nom, adresse, catégorie, date d'ouverture). Puis créez un pipeline qui joint les
+// transactions avec les informations des marchands et affiche un rapport complet pour les transactions
+// frauduleuses.
+// 💡 Indice : Utilisez l'opérateur $lookup
+
+// donnée genreree avec IA 
+db.createCollection("merchants")
+
+db.merchants.insertMany([
+  { Merchant_ID: 27515, nom: "ATM Central", adresse: "123 Main St, Singapore", categorie: "ATM", date_ouverture: new Date("2020-01-15") },
+  { Merchant_ID: 15420, nom: "Electronics Plus", adresse: "456 Tech Ave, London", categorie: "Electronics", date_ouverture: new Date("2018-06-20") },
+  { Merchant_ID: 52304, nom: "Fashion House", adresse: "789 Style Blvd, Paris", categorie: "Clothing", date_ouverture: new Date("2019-03-10") },
+  { Merchant_ID: 88932, nom: "Restaurant Deluxe", adresse: "321 Taste Ln, Tokyo", categorie: "Restaurant", date_ouverture: new Date("2017-11-05") },
+  { Merchant_ID: 41203, nom: "Jewelry Boutique", adresse: "654 Gem St, Dubai", categorie: "Jewelry", date_ouverture: new Date("2021-02-14") },
+  { Merchant_ID: 73451, nom: "Luxury Goods Store", adresse: "987 Premium Rd, Milan", categorie: "Luxury Goods", date_ouverture: new Date("2016-09-22") },
+  { Merchant_ID: 34789, nom: "Supermarket Express", adresse: "135 Market Pl, Toronto", categorie: "Grocery", date_ouverture: new Date("2015-07-08") },
+  { Merchant_ID: 56712, nom: "Gas Station Pro", adresse: "246 Fuel Ave, Houston", categorie: "Gas Station", date_ouverture: new Date("2019-12-01") },
+  { Merchant_ID: 92045, nom: "Pharmacy Health", adresse: "357 Med St, Sydney", categorie: "Pharmacy", date_ouverture: new Date("2018-04-12") },
+  { Merchant_ID: 67823, nom: "Hotel Grand", adresse: "468 Stay Blvd, NYC", categorie: "Hotel", date_ouverture: new Date("2014-05-30") }
+])
+
+// Agregate je jonction
+db.transactions.aggregate([{
+  $match: {
+    Fraud_Label: 'Fraud',
+  }
+}, {
+  $lookup: {
+    from: "merchants",
+    localField: "Merchant_ID",
+    foreignField: "Merchant_ID",
+    as: "Merchant_info"
+  }
+}, {
+  $sort: { Merchant_info: -1 }
+}])
+
+//  Q5.3.2 Créez une collection customers avec des informations fictives sur les clients. Créez
+// ensuite un pipeline qui génère un "profil de risque client" comprenant :
+// Informations client de base, Nombre total de transactions, Nombre de fraudes historiques, Montant moyen de transaction, Score de risque calculé
+
+// donnée genreree avec IA 
+db.customers.insertMany([
+  { Customer_ID: 10985, nom: "Alice Johnson", email: "alice@mail.com", pays: "USA" },
+  { Customer_ID: 15303, nom: "Bob Smith", email: "bob@mail.com", pays: "UK" },
+  { Customer_ID: 88220, nom: "Charlie Brown", email: "charlie@mail.com", pays: "Canada" },
+  { Customer_ID: 43223, nom: "Diana Prince", email: "diana@mail.com", pays: "France" },
+  { Customer_ID: 63233, nom: "Edward Norton", email: "edward@mail.com", pays: "Germany" },
+  { Customer_ID: 28195, nom: "Fiona Green", email: "fiona@mail.com", pays: "Australia" },
+  { Customer_ID: 51780, nom: "George Martin", email: "george@mail.com", pays: "Japan" },
+  { Customer_ID: 19203, nom: "Helen White", email: "helen@mail.com", pays: "Spain" },
+  { Customer_ID: 42633, nom: "Ian McKellen", email: "ian@mail.com", pays: "Italy" },
+  { Customer_ID: 77250, nom: "Julia Roberts", email: "julia@mail.com", pays: "India" }
+])
+
+// pipeline profil de risque client
+db.transactions.aggregate([{
+  $lookup: {
+    from: "customers",
+    localField: 'Customer_ID',
+    foreignField: "Customer_ID",
+    as: "Customer_info"
+  }
+}, {
+  $group: {
+    _id: "$Customer_ID",
+    nb_transac: { $sum: 1 },
+    nb_fraude_historique: { $max: "$Previous_Fraud_Count" },
+    montant_total: { $sum: '$Transaction_Amount (in Million)' },
+    montant_total_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: '$Transaction_Amount (in Million)', else: 0 } } },
+  }
+}, {
+  $project: {
+    _id: 1,
+    nb_transac: 1,
+    nb_fraude_historique: 1,
+    montant_total: 1,
+    montant_moyen_transaction: {
+      $cond: {
+        if: { $eq: ["$nb_transac", 0] },
+        then: "Aucune Transac",
+        else: { $divide: ["$montant_total", "$nb_transac"] }
+      }
+    },
+    score_risque: {
+      $cond: {
+        if: { $eq: ["$nb_transac", 0] },
+        then: "Aucune Transac",
+        else: { $multiply: [{ $divide: ["$nb_fraude_historique", "$nb_transac"] }, 100] }
+      }
+    },
+  }
+}])
+
+// Q5.4.1 Créez un pipeline qui identifie les transactions ayant un "score de suspicion" élevé basé sur
+// la combinaison de facteurs suivants (attribuez des points) :
+// Transaction internationale (+3 points)
+// Nouveau marchand (+2 points)
+// Heure inhabituelle (+2 points)
+// Distance > 100km (+2 points)
+// Montant > 2x moyenne client (+3 points)
+// Failed_Transaction_Count > 0 (+1 point par échec)
+
+db.transactions.aggregate([{
+  $addFields: {
+    score_suspicion: {
+      $add: [
+        { $cond: { if: { $eq: ["$Is_New_Merchant", true] }, then: 2, else: 0 } },
+        { $cond: { if: { eq: ["$Is_International_Transaction", true] }, then: 3, else: 0 } },
+        { $cond: { if: { $eq: ["$Unusual_Time_Transaction", true] }, then: 2, else: 0 } },
+        { $cond: { if: { $gt: ["$Distance_From_Home", 100] }, then: 2, else: 0 } },
+        { $cond: { if: { $gt: ['$Transaction_Amount (in Million)', { $multiply: ['$Avg_Transaction_Amount (in Million)', 2] }] }, then: 2, else: 0 } },
+        "$Failed_Transaction_Count"
+      ]
+    }
+  }
+}, {
+  $sort: { score_suspicion: -1 }
+}, {
+  $limit: 50
+}])
+// afficher 50 avec score plus elever et combien sont reelment frauduleu au total deux sont frauduleuse 
+
+// Q5.4.2  Créez une vue matérialisée (collection calculée avec $out ou $merge) nommée
+// daily_fraud_stats qui agrège les statistiques quotidiennes :
+// Date
+// Nombre de transactions
+// Nombre de fraudes
+// Montant total des fraudes
+// Taux de fraude
+// Top 3 des catégories de marchands par nombre de fraudes
+
+db.transactions.aggregate([{
+  $group: {
+    _id: { date: "$Transaction_Date", merchant_type: "$Merchant_Category" },
+    nb_transac: { $sum: 1 },
+    nb_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: 1, else: 0 } } },
+    montant_fraude: { $sum: { $cond: { if: { $eq: ['$Fraud_Label', 'Fraud'] }, then: "$Transaction_Amount (in Million)", else: 0 } } }
+  }
+}, {
+  $sort: { "_id.date": 1, nb_fraude: -1 }
+}, {
+  $group: {
+    _id: "$_id.date",
+    nb_transac_total: { $sum: "$nb_transac" },
+    nb_fraude_total: { $sum: "$nb_fraude" },
+    montant_fraude_total: { $sum: "$montant_fraude" },
+    type_merchant: { $push: "$_id.merchant_type" }
+  }
+}, {
+  $project: {
+    _id: 0,
+    Date: "$_id",
+    nb_transac_total: 1,
+    nb_fraude_total: 1,
+    montant_fraude_total: 1,
+    taux_fraude: {
+      $cond: {
+        if: { $eq: ["$nb_transac_total", 0] },
+        then: "Aucune Trasaction",
+        else: { $multiply: [{ $divide: ["$nb_fraude_total", "$nb_transac_total"] }, 100] }
+      }
+    },
+    top_3_merchants: { $slice: ["$type_merchant", 3] }         // On affiche les 3 premiers uniquement
+  }
+}, {
+  $out: "daily_fraud_stats"        // On envoie les resultats dans une nouvelle collection
+}])
+
+db.daily_fraud_stats.find() //pour verifier
+
+
+// Q6.1.1 Créez une requête qui identifie les "fraudes en série" : des clients ayant effectué au moins 3
+// transactions frauduleuses dans une fenêtre de 7 jours. Pour chaque client, affichez :
+// Customer_ID
+// Nombre de fraudes dans la période
+// Montant total des fraudes
+// Dates des fraudes
+
+db.transactions.aggregate([{
+  $match: { Fraud_Label: "Fraud" }
+}, {
+  $sort: { Customer_ID: 1, Transaction_Date: 1 }
+}, {
+  $group: {
+    _id: "$Customer_ID",
+    date_fraude: { $push: "$Transaction_Date" },
+    montant_fraude_total: { $sum: "$Transaction_Amount (in Million)" },
+  }
+}, {
+  $addFields: {
+    is_7_jours: {
+      $filter: {
+        input: "$date_fraude",
+        as: "date1",
+        cond: {
+          $gte: [{
+            $size: {
+              $filter: {
+                input: "$date_fraude",
+                as: "date2",
+                cond: { $and: [{ $gte: ["$$date2", "$$date1"] }, { $lte: ["$$date2", { $add: ["$$date1", 1000 * 60 * 60 * 24 * 7] }] }] }       // On lui rajoute une semaine
+              }
+            }
+          }, 3]
+        }
+      }
+    }
+  }
+}, {
+  $match: { "is_7_jours": { $exists: true } }
+},
+{
+  $addFields: { nb_fraude_periode: { $size: "$is_7_jours" } }
+}, {
+  $project: {
+    _id: 0,
+    Customer_ID: "$_id",
+    nb_fraude_periode: 1,
+    montant_fraude_total: 1,
+    date_fraude: 1,
+  }
+}
+])
+
+// Q6.1.2 Identifiez les "patterns de blanchiment" potentiels : séquences de transactions d'un même
+// client avec :
+// Montants croissants (chaque transaction > précédente)
+// Toutes dans la même catégorie de marchand
+// Au moins 4 transactions dans la séquence
+// Montant total de la séquence > 20 millions
+
+db.transactions.aggregate([{
+  $sort: { Customer_ID: 1, Merchant_Category: 1, Transaction_Date: 1 }
+}, {
+  $group: {
+    _id: {
+      client: "$Customer_ID",
+      merchant: "$Merchant_Category"
+    },
+    nb_transac: { $sum: 1 },
+    montant: { $push: "$Transaction_Amount (in Million)" },
+    montant_total: { $sum: "$Transaction_Amount (in Million)" }
+  }
+}, {
+  $match: {
+    nb_transac: { $gte: 4 },
+    montant_total: { $gt: 20 }
+  }
+}, {
+  $addFields: {
+    montants_tri: { $sortArray: { input: "$montant", sortBy: 1 } },
+  }
+}, {
+  $addFields: {
+    is_sequence: { $cond: { if: { $eq: ["$montant", "$montants_tri"] }, then: true, else: false } }
+  }
+}, {
+  $match: { is_sequence: true }
+}, {
+  $project: {
+    _id: 0,
+    Customer_ID: "$_id.client",
+    Merchant_Category: "$_id.merchant",
+    nb_transac: 1,
+    montant_total: 1,
+    montant: 1,
+  }
+}])
+
+// Q6.2.1 Optimisez au maximum cette requête fréquente du système de détection temps réel :
+db.transactions.find({
+  Customer_ID: 25266,
+  Transaction_Date: { $gte: ISODate("2025-01-01"), $lte: ISODate("2025-12-31") },
+  Fraud_Label: "Fraud"
+}).sort({ 'Transaction_Amount (in Million)': -1 }).limit(10)
+
+// Créez les index nécessaires et documentez l'amélioration de performance avec des chiffres précis (avant/après).
+
+// Avant :     nReturned: 10,       // Index préexistant
+// executionTimeMillis: 4,
+// totalKeysExamined: 2423,
+// totalDocsExamined: 2423,
+// executionStages: {
+//   isCached: false,
+//   stage: 'SORT',
+
+// Index :
+db.transactions.createIndex({
+  Customer_ID: 1,
+  Fraud_Label: 1,
+  'Transaction_Amount (in Million)': -1,
+  Transaction_Date: 1
+}, { partialFilterExpression: { Fraud_Label: 'Fraud', Transaction_Date: { $gte: ISODate("2025-01-01"), $lte: ISODate("2025-12-31") } } })
+
+// Après : nReturned: 1,
+// executionTimeMillis: 2,
+// totalKeysExamined: 2,
+// totalDocsExamined: 1,
+// executionStages: {
+//   isCached: false,
+//   stage: 'LIMIT',
+
+
+// Q6.2.2 Le système doit répondre en moins de 10ms à cette question : "Ce client a-t-il déjà commis une fraude ?".
+// Créez une stratégie d'indexation et de requête optimale. Mesurez le temps de réponse.
+// Requête Utilisé : 
+db.transactions.find({
+  Customer_ID: 25266,
+  Fraud_Label: "Fraud"
+})
+// Avant Index : 
+//     nReturned: 1,
+// executionTimeMillis: 15,
+// totalKeysExamined: 0,
+// totalDocsExamined: 50000,
+// executionStages: {
+//   isCached: false,
+//   stage: 'COLLSCAN',
+
+// Index :
+db.transactions.createIndex(
+  { Customer_ID: 1 },
+  { partialFilterExpression: { Fraud_Label: "Fraud" } })
+
+// Après Index :
+//     nReturned: 1,
+// executionTimeMillis: 1,
+// totalKeysExamined: 1,
+// totalDocsExamined: 1,
+// executionStages: {
+//   isCached: false,
+//   stage: 'FETCH',
+
+
+// Q6.3.1 Créez une vue public_transactions qui masque les informations sensibles (IP_Address, Device_ID, Customer_Home_Location)
+// mais garde les informations nécessaires pour l'analyse de fraude.Cette vue ne doit montrer que les transactions des 30 derniers jours.
+
+db.createView(
+  "public_transactions",
+  "transactions",
+  [{
+    $match: { Transaction_Date: { $gte: new Date(new Date() - 1000 * 60 * 60 * 24 * 30) } }  // Calcul milisecondes *secoindes*minutes * heures * jours
+  }, {
+    $project: {
+      IP_Address: 0,
+      Device_ID: 0,
+      Customer_Home_Location: 0
+    }
+  }])
+
+//  Q6.3.2 Créez une vue fraud_summary_by_merchant_category qui affiche pour chaque catégorie de marchand un résumé 
+// agrégé (sans révéler les transactions individuelles).
+
+db.createView(
+  "fraud_summary_by_merchant_category",
+  "transactions",
+  [
+    {
+      $group: {
+        _id: "$Merchant_Category",
+        nb_transac: { $sum: 1 },
+        nb_fraude: { $sum: { $cond: [{ $eq: ["$Fraud_Label", "Fraud"] }, 1, 0] } },
+        montant_fraude: { $sum: { $cond: [{ $eq: ["$Fraud_Label", "Fraud"] }, "$Transaction_Amount (in Million)", 0] } }
+      }
+    }, {
+      $project: {
+        _id: 0,
+        Merchant_Category: "$_id",
+        nb_transac: 1,
+        nb_fraude: 1,
+        montant_fraude: 1,
+        taux_fraude: {
+          $cond: {
+            if: { $eq: ["$nb_transac", 0] },
+            then: 0,
+            else: { $multiply: [{ $divide: ["$nb_fraude", "$nb_transac"] }, 100] }
+          }
+        }
+      }
+    }])
+
+// DASHBOARD TEMPS RÉEL
+// Nombre de transactions frauduleuses dans les dernières 24h
+db.transactions.countDocuments({
+  Fraud_Label: "Fraud",
+  Transaction_Date: { $gte: new Date(new Date().setDate(new Date().getDate() - 1)) }
+})
+
+// Top 5 des catégories de marchands à risque (cette semaine)
+db.transactions.aggregate([
+  {
+    $match: {
+      $or: [
+        { Previous_Fraud_Count: { $gte: 2 } },
+        { Unusual_Time_Transaction: true, Distance_From_Home: { $gt: 100 } }
+      ]
+    }
+  },
+  {
+    $group: {
+      _id: "$Customer_ID",
+      score_risque: { $sum: { $cond: { if: { $eq: ["$Fraud_Label", "Fraud"] }, then: 1, else: 0 } } },
+      transactions_recentes: { $sum: 1 }
+    }
+  },
+  { $match: { score_risque: { $gte: 1 } } },
+  { $sort: { score_risque: -1 } },
+  { $limit: 10 }
+])
+
+// Liste des clients avec score de risque critique
+db.transactions.aggregate([
+  {
+    $match: {
+      $or: [
+        { Previous_Fraud_Count: { $gte: 2 } },
+        { Unusual_Time_Transaction: true, Distance_From_Home: { $gt: 100 } }
+      ]
+    }
+  },
+  {
+    $group: {
+      _id: "$Customer_ID",
+      score_risque: { $sum: { $cond: { if: { $eq: ["$Fraud_Label", "Fraud"] }, then: 1, else: 0 } } },
+      transactions_recentes: { $sum: 1 }
+    }
+  },
+  { $match: { score_risque: { $gte: 1 } } },
+  { $sort: { score_risque: -1 } },
+  { $limit: 10 }
+])
+
+// Montant total des fraudes détectées (aujourd'hui vs hier)
+db.transactions.aggregate([
+  {
+    $match: {
+      Fraud_Label: "Fraud",
+      Transaction_Date: {
+        $gte: new Date(new Date().setDate(new Date().getDate() - 1))
+      }
+    }
+  },
+  {
+    $group: {
+      _id: { $dateToString: { format: "%Y-%m-%d", date: "$Transaction_Date" } },
+      montant_total: { $sum: "$Transaction_Amount (in Million)" }
+    }
+  },
+  { $sort: { _id: -1 } }
+])
+
+// Taux de fraude en temps réel (glissant sur 1h)
+db.transactions.aggregate([
+  {
+    $match: {
+      Transaction_Date: {
+        $gte: new Date(new Date().getTime() - 60 * 60 * 1000)
+      }
+    }
+  },
+  {
+    $group: {
+      _id: null,
+      nb_fraude: { $sum: { $cond: { if: { $eq: ["$Fraud_Label", "Fraud"] }, then: 1, else: 0 } } },
+      nb_total: { $sum: 1 }
+    }
+  },
+  {
+    $project: {
+      _id: 0,
+      taux_fraude_1h: { $multiply: [{ $divide: ["$nb_fraude", "$nb_total"] }, 100] }
+    }
+  }
+])
